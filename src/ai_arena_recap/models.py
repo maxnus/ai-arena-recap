@@ -65,8 +65,10 @@ class Round(SQLModel, table=True):
     complete: bool = False
     # When every match of the round was last listed with its tags: set by
     # `backfill-tags`, and by the round sync when no match of the round was
-    # already stored (so all of them came through a listing that saves tags).
-    # Only `backfill-tags` reads it, to skip rounds that need nothing.
+    # already final locally (the sync skips final matches, so then every match
+    # came through a listing that saves tags; unfinished ones are listed again
+    # until they finish). Only `backfill-tags` reads it, to skip rounds that
+    # need nothing.
     tags_synced: datetime | None = None
     last_synced: datetime
 
@@ -122,7 +124,9 @@ class MatchTag(SQLModel, table=True):
     __table_args__ = (UniqueConstraint("match_id", "user_id", "tag_name", name="uq_matchtag"),)
 
     id: int | None = Field(default=None, primary_key=True)
-    match_id: int = Field(foreign_key="match.id", index=True)
+    # No index of its own: uq_matchtag leads with match_id, so its index already
+    # serves every lookup by match.
+    match_id: int = Field(foreign_key="match.id")
     user_id: int
     tag_name: str
 

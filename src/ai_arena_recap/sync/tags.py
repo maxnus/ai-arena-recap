@@ -11,7 +11,9 @@ archive's walk over the same listing, for the same reason (see AGENTS.md: a
 backfill at ~26 requests/min degraded aiarena's API for two hours).
 
 Safe to interrupt and re-run: a round is marked `tags_synced` once its tags are
-stored, and a re-run skips it unless forced.
+stored, and a re-run skips it unless forced. Safe beside the live sync too: only
+finished matches are written here, and unfinished ones are left to the live
+sync, which stores their tags as they finish.
 """
 import logging
 import math
@@ -53,6 +55,15 @@ def _rounds_to_do(session: Session, competition_id: int, *, force: bool) -> list
     return [(rid, number, count) for rid, number, count in session.exec(stmt).all() if count]
 
 
+def _stored_matches(session: Session, competition_id: int) -> int:
+    return session.exec(
+        select(func.count())
+        .select_from(Match)
+        .join(Round, Match.round_id == Round.id)  # type: ignore[arg-type]
+        .where(Round.competition_id == competition_id)
+    ).one()
+
+
 async def backfill_tags(
     session: Session,
     client: AiArenaClient,
@@ -83,7 +94,16 @@ async def backfill_tags(
     t0 = time.monotonic()
     for competition_id, rounds in plan.items():
         if not rounds:
-            log.info("Competition %s: no rounds need tags", competition_id)
+            if _stored_matches(session, competition_id):
+                log.info("Competition %s: no rounds need tags", competition_id)
+            else:
+                # Only stored matches can take tags, so an unimported season
+                # (or a mistyped id) would otherwise read as one already done.
+                log.warning(
+                    "Competition %s has no matches in the DB, so nothing to tag: import it first "
+                    "(`sync --competition %s` or `backfill -c %s`)",
+                    competition_id, competition_id, competition_id,
+                )
             continue
         for done, (round_id, number, _) in enumerate(rounds, start=1):
             local = set(session.exec(select(Match.id).where(Match.round_id == round_id)).all())
@@ -93,8 +113,17 @@ async def backfill_tags(
                     # Matches the DB doesn't hold can't take tag rows (foreign
                     # key), and a listing without the field says nothing about
                     # tags, so it must not wipe the ones already stored.
-                    if m["id"] in local and "tags" in m:
-                        tags_by_match[m["id"]] = m["tags"]
+                    if m["id"] not in local or "tags" not in m:
+                        continue
+                    # Nor may a match that hadn't finished when its page came
+                    # back. Its tags arrive with its result, and the live sync
+                    # stores them when it sees the match finish; pages here
+                    # come seconds apart, so a live tick can finish and tag it
+                    # before this round is written, and writing the stale []
+                    # over that would stick: a final match is never re-listed.
+                    if not (m.get("result") or {}).get("created"):
+                        continue
+                    tags_by_match[m["id"]] = m["tags"]
             except Exception as exc:  # noqa: BLE001
                 # One round's failure costs that round, not the run; it stays
                 # unmarked, so a re-run picks it up.

@@ -103,9 +103,11 @@ class TestReplaceMatchTags:
 
 
 class TestRoundSyncStoresTags:
-    def _run(self, session, matches):
+    def _run(self, session, matches) -> "_FakeClient":
         rounds = [{"id": 1, "number": 1, "competition": CID, "complete": False}]
-        asyncio.run(sync_rounds_and_matches(session, _FakeClient({1: matches}, rounds), CID))
+        client = _FakeClient({1: matches}, rounds)
+        asyncio.run(sync_rounds_and_matches(session, client, CID))
+        return client
 
     def test_tags_come_with_the_match_listing(self, session):
         upsert(session, Competition, {"id": CID, "name": "Live", "last_synced": NOW})
@@ -135,11 +137,14 @@ class TestRoundSyncStoresTags:
         assert session.get(Round, 1).tags_synced is None
 
     def test_listing_without_the_field_keeps_stored_tags(self, session):
-        _seed_round(session, match_ids=())
+        # An open round (a complete one is skipped before its matches are read).
+        upsert(session, Competition, {"id": CID, "name": "Live", "last_synced": NOW})
+        upsert(session, Round, {"id": 1, "number": 1, "competition_id": CID, "complete": False, "last_synced": NOW})
         upsert(session, Match, {"id": 11, "round_id": 1, "last_synced": NOW})
         replace_match_tags(session, {11: [{"user": 8, "tag_name": "macro"}]})
         session.commit()
-        self._run(session, [{"id": 11, "round": 1, "result": None}])
+        client = self._run(session, [{"id": 11, "round": 1, "result": None}])
+        assert client.listed == [1]
         assert _tags(session, 11) == [(8, "macro")]
 
 
@@ -147,9 +152,9 @@ class TestBackfillTags:
     def test_fills_in_known_matches_and_marks_the_round(self, session):
         _seed_round(session, match_ids=(10, 11))
         client = _FakeClient({1: [
-            {"id": 10, "tags": [{"user": 7, "tag_name": "rushed"}]},
-            {"id": 11, "tags": []},
-            {"id": 99, "tags": [{"user": 7, "tag_name": "not ours"}]},  # not in the DB
+            {"id": 10, "result": RESULT, "tags": [{"user": 7, "tag_name": "rushed"}]},
+            {"id": 11, "result": RESULT, "tags": []},
+            {"id": 99, "result": RESULT, "tags": [{"user": 7, "tag_name": "not ours"}]},  # not in the DB
         ]})
         stats = asyncio.run(backfill_tags(session, client, [CID], api_rate_per_minute=10.0))
 
@@ -162,7 +167,8 @@ class TestBackfillTags:
     def test_rerun_skips_done_rounds_unless_forced(self, session):
         _seed_round(session, round_id=1, number=1, match_ids=(10,), tags_synced=NOW)
         _seed_round(session, round_id=2, number=2, match_ids=(20,))
-        client = _FakeClient({1: [{"id": 10, "tags": []}], 2: [{"id": 20, "tags": []}]})
+        client = _FakeClient({1: [{"id": 10, "result": RESULT, "tags": []}],
+                              2: [{"id": 20, "result": RESULT, "tags": []}]})
 
         asyncio.run(backfill_tags(session, client, [CID]))
         assert client.listed == [2]
@@ -174,7 +180,8 @@ class TestBackfillTags:
     def test_failed_round_stays_unmarked_and_the_run_goes_on(self, session):
         _seed_round(session, round_id=1, number=1, match_ids=(10,))
         _seed_round(session, round_id=2, number=2, match_ids=(20,))
-        client = _FakeClient({1: [{"id": 10, "tags": [{"user": 7, "tag_name": "x"}]}]}, failing_rounds={2})
+        client = _FakeClient({1: [{"id": 10, "result": RESULT, "tags": [{"user": 7, "tag_name": "x"}]}]},
+                             failing_rounds={2})
 
         stats = asyncio.run(backfill_tags(session, client, [CID]))
 
@@ -183,11 +190,37 @@ class TestBackfillTags:
         assert session.get(Round, 1).tags_synced is not None
         assert _tags(session, 10) == [(7, "x")]
 
+    def test_unfinished_match_is_left_to_the_live_sync(self, session):
+        # The listing caught match 10 before it finished (tags []), and a live
+        # tick has since finished it and stored its tags. Writing the stale
+        # listing would wipe them for good: a final match is never re-listed.
+        _seed_round(session, match_ids=(10, 11))
+        replace_match_tags(session, {10: [{"user": 7, "tag_name": "rushed"}]})
+        session.commit()
+        client = _FakeClient({1: [
+            {"id": 10, "result": None, "tags": []},
+            {"id": 11, "result": RESULT, "tags": [{"user": 8, "tag_name": "macro"}]},
+        ]})
+
+        stats = asyncio.run(backfill_tags(session, client, [CID]))
+
+        assert _tags(session, 10) == [(7, "rushed")]
+        assert _tags(session, 11) == [(8, "macro")]
+        assert stats.matches == 1
+
     def test_round_without_local_matches_costs_nothing(self, session):
         _seed_round(session, match_ids=())
         client = _FakeClient({})
         asyncio.run(backfill_tags(session, client, [CID]))
         assert client.listed == []
+
+    def test_unimported_competition_is_reported_not_passed_off_as_done(self, session, caplog):
+        _seed_round(session, round_id=1, number=1, match_ids=(10,), tags_synced=NOW)
+        with caplog.at_level("INFO", logger="ai_arena_recap.sync.tags"):
+            asyncio.run(backfill_tags(session, _FakeClient({}), [CID, 9999]))
+        assert f"Competition {CID}: no rounds need tags" in caplog.text
+        assert "Competition 9999 has no matches in the DB" in caplog.text
+        assert [r.levelname for r in caplog.records if "9999 has no matches" in r.getMessage()] == ["WARNING"]
 
 
 @pytest.fixture()
