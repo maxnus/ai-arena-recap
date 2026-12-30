@@ -63,6 +63,11 @@ class Round(SQLModel, table=True):
     started: datetime | None = None
     finished: datetime | None = None
     complete: bool = False
+    # When every match of the round was last listed with its tags: set by
+    # `backfill-tags`, and by the round sync when no match of the round was
+    # already stored (so all of them came through a listing that saves tags).
+    # Only `backfill-tags` reads it, to skip rounds that need nothing.
+    tags_synced: datetime | None = None
     last_synced: datetime
 
 
@@ -104,6 +109,22 @@ class MatchParticipation(SQLModel, table=True):
     result: str | None = None
     result_cause: str | None = None
     last_synced: datetime
+
+
+class MatchTag(SQLModel, table=True):
+    """One tag on a match, as aiarena lists it under the match's ``tags``.
+
+    Mostly set by the bots themselves: a bot reports tags during the game and
+    aiarena files them under the bot's author. People can also tag any match by
+    hand on aiarena.net. ``user_id`` is an aiarena user, the same id space as
+    ``Bot.user_id``, which is where the tagger's name comes from."""
+    __tablename__ = "match_tag"
+    __table_args__ = (UniqueConstraint("match_id", "user_id", "tag_name", name="uq_matchtag"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    match_id: int = Field(foreign_key="match.id", index=True)
+    user_id: int
+    tag_name: str
 
 
 class PageView(SQLModel, table=True):

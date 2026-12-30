@@ -75,6 +75,11 @@ class Settings(BaseSettings):
     # saves aiarena's egress too. 0 disables it.
     replay_archive_max_file_mb: float = 3.0
 
+    # --- tag backfill (sync/tags.py) ---
+    # The same `/matches/?round=N` listing the replay archive walks, at the same
+    # rate it has run at without trouble. A season is a few hundred requests.
+    tag_backfill_api_rate_per_minute: float = 10.0
+
     @property
     def database_url(self) -> str:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)

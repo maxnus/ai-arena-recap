@@ -49,6 +49,10 @@ def _apply_lightweight_migrations() -> None:
     if "bot_zip_updated" not in columns:
         with engine.begin() as conn:
             conn.execute(text("ALTER TABLE bot ADD COLUMN bot_zip_updated DATETIME"))
+    if "round" in inspector.get_table_names():
+        if "tags_synced" not in {c["name"] for c in inspector.get_columns("round")}:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE round ADD COLUMN tags_synced DATETIME"))
 
 
 @contextmanager

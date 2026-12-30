@@ -499,6 +499,26 @@ footer {
 .ext-link { font-size: 0.9rem; }
 
 .actions { margin-top: 1rem; display: flex; align-items: center; gap: 1rem; }
+
+/* Match tags: one row per tagger, each tag a small chip. */
+table.match-tags td { vertical-align: top; }
+table.match-tags td.tagged-by { width: 1%; white-space: nowrap; }
+.tag-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+.tag {
+  padding: 0.05rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: #1c2128;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
 .button {
   display: inline-block;
   padding: 0.45rem 0.9rem;

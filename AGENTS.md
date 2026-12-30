@@ -41,13 +41,13 @@ old one becomes an archived season automatically, no data migration.
   (mean per round + rank trace), per-opponent-race win rates, recent matchups
   table, paginated match history.
 - **Match detail** (`/matches/{id}`) — bots, duration, replay download button,
-  recent head-to-head between the same two bots.
+  match tags grouped by tagger, recent head-to-head between the same two bots.
 
 ## Layout
 
 - `src/ai_arena_recap/`
   - `models.py` — SQLModel tables (Bot, Competition, CompetitionParticipation,
-    Round, Map, Match, MatchParticipation).
+    Round, Map, Match, MatchParticipation, MatchTag).
   - `config.py` — pydantic-settings, reads `.env`. `aiarena_api_token` is
     required; everything else has defaults.
   - `db.py` — SQLite engine + `init_db()`.
@@ -66,6 +66,9 @@ old one becomes an archived season automatically, no data migration.
     (daily); `sync --competition <id>` imports one season on its own.
     `replays.py` runs separately and caches recent replay files locally;
     `replay_archive.py` is the other half of that story (see **Replays**).
+    `tags.py` (`backfill-tags -c <id>`) fills in match tags for matches
+    stored before tags were kept; new matches get theirs from the round sync,
+    which reads them off the same `/matches/?round=N` listing for free.
   - `web/`
     - `app.py` — FastAPI factory with lifespan-managed APScheduler, the
       page-view middleware and `SeasonMiddleware`.
@@ -74,8 +77,8 @@ old one becomes an archived season automatically, no data migration.
     - `routes/{ladder,bot,match,api}.py` — page + JSON endpoints.
     - `templates/` — Jinja2 (base, _macros, ladder, bot, match).
     - `static/` — `styles.css`, race SVGs, JS helpers.
-  - `cli.py` — typer commands (`init-db`, `sync`, `backfill`, `sync-replays`,
-    `archive-replays`, `serve`, `probe-replay`).
+  - `cli.py` — typer commands (`init-db`, `sync`, `backfill`, `backfill-tags`,
+    `sync-replays`, `archive-replays`, `serve`, `probe-replay`).
 - `tests/` — pytest with an in-memory SQLite fixture (`tests/conftest.py`
   monkey-patches the global engine so route handlers hit the test DB).
 - `.github/workflows/ci.yml` — lint + test on push to main and on every PR.

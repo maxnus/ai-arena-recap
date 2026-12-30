@@ -60,6 +60,12 @@ ai-arena-recap backfill --competition 30 --spread-hours 8
 # Several at once pages each bot's career once instead of once per season.
 ai-arena-recap backfill -c 30 -c 28 -c 27 --spread-hours 12
 
+# Fill in match tags for matches stored before tags were kept (~500 requests
+# a season, paced at 10/min by default). New matches get their tags from the
+# regular sync. Safe to interrupt; --force re-lists rounds already done, to
+# pick up tags someone added by hand after a match finished.
+ai-arena-recap backfill-tags -c 38 -c 37 -c 36
+
 # Start the web server (http://127.0.0.1:8000)
 ai-arena-recap serve
 ```
