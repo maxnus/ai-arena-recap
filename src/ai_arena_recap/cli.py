@@ -94,6 +94,45 @@ def backfill_cmd(
     asyncio.run(_run())
 
 
+@app.command("backfill-tags")
+def backfill_tags_cmd(
+    competition: list[int] = typer.Option(
+        ..., "--competition", "-c", help="Competition whose match tags to fill in. Repeat for several."
+    ),
+    api_rate: float = typer.Option(
+        None, "--api-rate", help="Match-listing requests per minute against aiarena.net.",
+    ),
+    force: bool = typer.Option(
+        False, "--force", help="List rounds already done again, to pick up tags added since.",
+    ),
+    verbose: bool = typer.Option(False, "--verbose", "-v"),
+):
+    """Fill in match tags for matches already in the DB.
+
+    Needed once per season imported before tags were stored, and now and then
+    with --force to pick up tags added by hand on aiarena.net after a match
+    finished. About 500 requests a season; safe to interrupt and re-run.
+    """
+    _setup_logging(verbose)
+    from ai_arena_recap.api_client import new_client
+    from ai_arena_recap.config import settings
+    from ai_arena_recap.db import get_session, init_db
+    from ai_arena_recap.sync.tags import backfill_tags
+
+    init_db()
+
+    async def _run() -> None:
+        async with new_client(timeout=120.0) as client:
+            with get_session() as session:
+                await backfill_tags(
+                    session, client, list(competition),
+                    api_rate_per_minute=api_rate or settings.tag_backfill_api_rate_per_minute,
+                    force=force,
+                )
+
+    asyncio.run(_run())
+
+
 @app.command("sync-replays")
 def sync_replays_cmd(verbose: bool = typer.Option(False, "--verbose", "-v")):
     """Download replays for recent matches and clean up old ones."""

@@ -2,15 +2,67 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
-from sqlmodel import Session, select
+from sqlmodel import Session, func, select
 
 from ai_arena_recap.api_client import new_client
-from ai_arena_recap.models import Bot, Map, Match, MatchParticipation
+from ai_arena_recap.models import Bot, Map, Match, MatchParticipation, MatchTag
 from ai_arena_recap.sync.replays import find_local_replay
 from ai_arena_recap.web.deps import get_session, render
 
 log = logging.getLogger(__name__)
 router = APIRouter()
+
+
+def _tag_groups(session: Session, match_id: int, participations: list) -> list[dict]:
+    """The match's tags grouped by who tagged it, as aiarena's "Tagged by" table.
+
+    Most tags come from a bot, filed under its author, so a tagger who wrote
+    exactly one of the two bots is shown as that bot. Anyone else (a person
+    tagging by hand, or one author behind both bots) is shown by name, which
+    comes from the bots we know they wrote. Participants come first, in seat
+    order, then everyone else by name, then taggers we have no name for.
+    """
+    rows = session.exec(
+        select(MatchTag.user_id, MatchTag.tag_name)
+        .where(MatchTag.match_id == match_id)
+        .order_by(MatchTag.id)  # type: ignore[arg-type]
+    ).all()
+    if not rows:
+        return []
+    by_user: dict[int, list[str]] = {}
+    for user_id, tag_name in rows:
+        by_user.setdefault(user_id, []).append(tag_name)
+
+    names = dict(session.exec(
+        select(Bot.user_id, func.max(Bot.user_name))
+        .where(Bot.user_id.in_(list(by_user)))  # type: ignore[union-attr]
+        .where(Bot.user_name.is_not(None))  # type: ignore[union-attr]
+        .group_by(Bot.user_id)  # type: ignore[arg-type]
+    ).all())
+    authored: dict[int, list[tuple[int, Bot]]] = {}
+    for seat, (_mp, bot) in enumerate(participations):
+        if bot.user_id is not None:
+            authored.setdefault(bot.user_id, []).append((seat, bot))
+
+    groups = []
+    for user_id, tags in by_user.items():
+        bots = authored.get(user_id, [])
+        seat, bot = bots[0] if len(bots) == 1 else (None, None)
+        groups.append({
+            "user_id": user_id,
+            "user_name": names.get(user_id),
+            "bot": bot,
+            "seat": seat,
+            "tags": tags,
+        })
+    groups.sort(key=lambda g: (
+        g["seat"] is None,
+        g["seat"] if g["seat"] is not None else 0,
+        g["user_name"] is None,
+        (g["user_name"] or "").lower(),
+        g["user_id"],
+    ))
+    return groups
 
 
 @router.get("/matches/{match_id}")
@@ -34,6 +86,7 @@ def match_page(match_id: int, request: Request, session: Session = Depends(get_s
         match=match,
         participations=parts,
         map=map_obj,
+        tag_groups=_tag_groups(session, match_id, parts),
     )
 
 

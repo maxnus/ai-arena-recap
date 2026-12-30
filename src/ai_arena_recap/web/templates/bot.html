@@ -531,6 +531,22 @@
         link.classList.add("downloaded");
       });
 
+      // Tags as one line of chips (the full list in the hover title), filtered
+      // as text: "contains" over the tags joined by spaces finds a match with
+      // any tag containing what was typed.
+      const tagColumn = (headerName, field, headerTooltip) => ({
+        headerName, field, headerTooltip, width: 170, minWidth: 110, sortable: false,
+        cellClass: "tag-cell",
+        cellRenderer: (p) => {
+          const tags = p.value || [];
+          if (!tags.length) return "";
+          const chips = tags.map((t) => `<li class="tag">${escapeHtml(t)}</li>`).join("");
+          return `<ul class="tag-list" title="${escapeHtml(tags.join(", "))}">${chips}</ul>`;
+        },
+        filter: "agTextColumnFilter",
+        filterValueGetter: (p) => ((p.data && p.data[field]) || []).join(" "),
+      });
+
       const gridOptions = {
         rowData: data,
         domLayout: "autoHeight",
@@ -592,6 +608,8 @@
               "step-5": (p) => p.value != null && p.value >= 0.040,
             },
           },
+          tagColumn("Tags", "tags", "Tags by this bot's author, mostly ones the bot reported itself"),
+          tagColumn("Opp. tags", "opponent_tags", "Tags by the opponent's author, mostly ones the opponent reported itself"),
           {
             headerName: "Replay", field: "match_id", colId: "replay",
             width: 90, sortable: false, filter: false, headerClass: "ag-center-header",

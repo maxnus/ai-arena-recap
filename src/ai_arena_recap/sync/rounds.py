@@ -1,11 +1,12 @@
 import asyncio
 import logging
 
-from sqlalchemy import update
+from sqlalchemy import delete, update
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, select
 from aiarena_api import AiArenaClient
 
-from ai_arena_recap.models import Match, MatchParticipation, Round
+from ai_arena_recap.models import Match, MatchParticipation, MatchTag, Round
 from ai_arena_recap.sync.common import ensure_bot_stub, parse_dt, upsert, utcnow
 
 log = logging.getLogger(__name__)
@@ -28,6 +29,42 @@ def _match_values(data: dict) -> dict:
         "bot2_name": result.get("bot2_name"),
         "last_synced": utcnow(),
     }
+
+
+# Rows per INSERT (and match ids per DELETE) when writing tags. A round of
+# 3,000 matches carries thousands of tags, and each row is three bound
+# parameters; this keeps every statement well under SQLite's parameter limit.
+_TAG_INSERT_CHUNK = 1000
+
+
+def replace_match_tags(session: Session, tags_by_match: dict[int, list[dict]]) -> int:
+    """Make the stored tags of each match exactly the ones aiarena lists for it.
+
+    Replaces rather than merges, so a tag removed on aiarena.net disappears
+    here too the next time the match is listed. Bot-reported tags carry stray
+    whitespace (`" plan_TwoGatePressure"`), so names are stripped, and a
+    (user, tag) pair is kept once. Returns how many tag rows were written.
+    """
+    if not tags_by_match:
+        return 0
+    rows: list[dict] = []
+    for match_id, tags in tags_by_match.items():
+        seen: set[tuple[int, str]] = set()
+        for t in tags or []:
+            user_id = t.get("user")
+            name = (t.get("tag_name") or "").strip()
+            if not isinstance(user_id, int) or not name or (user_id, name) in seen:
+                continue
+            seen.add((user_id, name))
+            rows.append({"match_id": match_id, "user_id": user_id, "tag_name": name})
+    match_ids = list(tags_by_match)
+    for i in range(0, len(match_ids), _TAG_INSERT_CHUNK):
+        chunk = match_ids[i:i + _TAG_INSERT_CHUNK]
+        session.exec(delete(MatchTag).where(MatchTag.match_id.in_(chunk)))  # type: ignore[attr-defined]
+    table = MatchTag.__table__  # type: ignore[attr-defined]
+    for i in range(0, len(rows), _TAG_INSERT_CHUNK):
+        session.exec(sqlite_insert(table).values(rows[i:i + _TAG_INSERT_CHUNK]).on_conflict_do_nothing())  # type: ignore[arg-type]
+    return len(rows)
 
 
 def _participation_values(data: dict) -> dict:
@@ -194,13 +231,25 @@ async def sync_rounds_and_matches(
         # never refetched; the repair pass covers the brief result-lands-before-
         # participations race.
         finished_match_ids: list[int] = []
+        # Tags ride along in the same listing, so storing them costs no
+        # requests. Bot-reported tags arrive with the result; a tag someone adds
+        # by hand after the match is final is missed, since a final match is
+        # never listed again (`backfill-tags` picks those up).
+        tags_by_match: dict[int, list[dict]] = {}
         async for m in client.list_matches_for_round(r["id"]):
             if m["id"] in already_final:
                 continue
             values = _match_values(m)
             upsert(session, Match, values)
+            if "tags" in m:
+                tags_by_match[m["id"]] = m["tags"]
             if values["result_created"] is not None:
                 finished_match_ids.append(m["id"])
+        replace_match_tags(session, tags_by_match)
+        if not already_final:
+            # Every match of the round came through this listing, so its tags
+            # are all here and `backfill-tags` has nothing to add.
+            session.exec(update(Round).where(Round.id == r["id"]).values(tags_synced=utcnow()))
         session.commit()
 
         # Fetch participations concurrently, then write sequentially (single Session).

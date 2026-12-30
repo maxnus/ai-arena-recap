@@ -70,6 +70,40 @@
     <a class="ext-link" href="https://aiarena.net/matches/{{ match.id }}/" target="_blank" rel="noopener">View on aiarena.net &rarr;</a>
   </p>
 
+  <h2>Tags</h2>
+  {% if tag_groups %}
+  <div class="table-scroll">
+  <table class="match-tags">
+    <thead>
+      <tr><th>Tagged by</th><th>Tags</th></tr>
+    </thead>
+    <tbody>
+      {% for g in tag_groups %}
+        <tr>
+          <td class="tagged-by">
+            {%- if g.bot -%}
+              <a href="{{ season_base }}/bots/{{ g.bot.id }}">{{ g.bot.name }}</a>
+              {%- if g.user_name %}<span class="hint-inline">{{ g.user_name }}</span>{% endif -%}
+            {%- elif g.user_name -%}
+              {{ g.user_name }}
+            {%- else -%}
+              <span class="muted">user #{{ g.user_id }}</span>
+            {%- endif -%}
+          </td>
+          <td>
+            <ul class="tag-list">
+              {%- for t in g.tags %}<li class="tag">{{ t }}</li>{% endfor -%}
+            </ul>
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="empty">No tags on this match.</p>
+  {% endif %}
+
   <h2>Recent head-to-head <span class="hint-inline">(last 30 days)</span></h2>
   <div id="recent-vs-grid" class="ag-theme-quartz-dark grid-host"></div>
   <p id="recent-vs-empty" class="empty" hidden>No other matches between these two bots in the last 30 days.</p>
