@@ -16,6 +16,7 @@ from ai_arena_recap.sync.common import upsert
 from ai_arena_recap.sync.rounds import replace_match_tags, sync_rounds_and_matches
 from ai_arena_recap.sync.tags import backfill_tags
 from ai_arena_recap.web.app import SeasonMiddleware
+from ai_arena_recap.web.routes import api as api_route
 from ai_arena_recap.web.routes import match as match_route
 
 NOW = datetime(2026, 12, 29, 12, 0, 0, tzinfo=timezone.utc)
@@ -193,6 +194,7 @@ class TestBackfillTags:
 def client(engine):
     app = FastAPI()
     app.include_router(match_route.router)
+    app.include_router(api_route.router)
     app.add_middleware(SeasonMiddleware)
     return TestClient(app)
 
@@ -248,6 +250,45 @@ class TestMatchPage:
     def test_untagged_match_says_so(self, client, session):
         _seed_match_page(session)
         assert "No tags on this match." in client.get("/matches/10").text
+
+
+
+class TestMatchHistoryTags:
+    """The bot page's match history: its own tags and its opponent's, apart."""
+
+    def _rows(self, client, bot_id):
+        return {r["match_id"]: r for r in client.get(f"/api/bots/{bot_id}/matches.json?size=10000").json()["data"]}
+
+    def test_own_and_opponent_tags_come_from_each_author(self, client, session):
+        _seed_match_page(session)
+        replace_match_tags(session, {10: [
+            {"user": 1, "tag_name": "plan_TwoGatePressure"},
+            {"user": 2, "tag_name": "zerg_rush"},
+            {"user": 1, "tag_name": "TwoGatePressure"},
+            {"user": 3, "tag_name": "hand_tagged"},   # neither author: match page only
+        ]})
+        session.commit()
+
+        row = self._rows(client, 100)[10]
+        assert row["tags"] == ["plan_TwoGatePressure", "TwoGatePressure"]
+        assert row["opponent_tags"] == ["zerg_rush"]
+        # The same match seen from the other side swaps them.
+        other = self._rows(client, 101)[10]
+        assert other["tags"] == ["zerg_rush"]
+        assert other["opponent_tags"] == ["plan_TwoGatePressure", "TwoGatePressure"]
+
+    def test_untagged_match_has_empty_lists(self, client, session):
+        _seed_match_page(session)
+        row = self._rows(client, 100)[10]
+        assert row["tags"] == [] and row["opponent_tags"] == []
+
+    def test_one_author_behind_both_bots_fills_both_columns(self, client, session):
+        _seed_match_page(session)
+        upsert(session, Bot, {"id": 101, "name": "Creepy", "user_id": 1, "user_name": "alice", "last_synced": NOW})
+        replace_match_tags(session, {10: [{"user": 1, "tag_name": "mirror"}]})
+        session.commit()
+        row = self._rows(client, 100)[10]
+        assert row["tags"] == ["mirror"] and row["opponent_tags"] == ["mirror"]
 
 
 def test_migration_adds_tags_synced_to_an_existing_round_table(tmp_path, monkeypatch):

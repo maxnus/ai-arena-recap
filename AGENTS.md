@@ -39,7 +39,7 @@ old one becomes an archived season automatically, no data migration.
   and per-bot win-rate columns. AG Grid table.
 - **Bot detail** (`/bots/{id}`) — author, race, type, status, ELO history chart
   (mean per round + rank trace), per-opponent-race win rates, recent matchups
-  table, paginated match history.
+  table, paginated match history with the bot's and its opponent's tags.
 - **Match detail** (`/matches/{id}`) — bots, duration, replay download button,
   match tags grouped by tagger, recent head-to-head between the same two bots.
 

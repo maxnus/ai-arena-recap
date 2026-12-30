@@ -6,7 +6,7 @@ from sqlalchemy import case
 from sqlalchemy.orm import aliased
 from sqlmodel import Session, func, select
 
-from ai_arena_recap.models import Bot, CompetitionParticipation, Map, Match, MatchParticipation, Round
+from ai_arena_recap.models import Bot, CompetitionParticipation, Map, Match, MatchParticipation, MatchTag, Round
 from ai_arena_recap.web import season as season_mod
 from ai_arena_recap.web.deps import get_session
 from ai_arena_recap.web.queries import (
@@ -153,6 +153,24 @@ def bot_search_json(
     return {"data": data}
 
 
+def _tags_by_match(session: Session, match_ids: list[int]) -> dict[int, dict[int, list[str]]]:
+    """{match id: {tagger's user id: [tag names]}} for these matches, in aiarena's order.
+
+    One query for the whole page. The id list is at most the endpoint's page
+    cap (10,000), inside SQLite's 32,766 bound-parameter limit."""
+    out: dict[int, dict[int, list[str]]] = {}
+    if not match_ids:
+        return out
+    rows = session.exec(
+        select(MatchTag.match_id, MatchTag.user_id, MatchTag.tag_name)
+        .where(MatchTag.match_id.in_(match_ids))  # type: ignore[attr-defined]
+        .order_by(MatchTag.id)  # type: ignore[arg-type]
+    ).all()
+    for match_id, user_id, tag_name in rows:
+        out.setdefault(match_id, {}).setdefault(user_id, []).append(tag_name)
+    return out
+
+
 @router.get("/bots/{bot_id}/matches.json")
 def bot_matches_json(
     bot_id: int,
@@ -160,7 +178,8 @@ def bot_matches_json(
     size: int = Query(50, ge=1, le=10000),
     session: Session = Depends(get_session),
 ) -> dict[str, Any]:
-    if session.get(Bot, bot_id) is None:
+    bot = session.get(Bot, bot_id)
+    if bot is None:
         raise HTTPException(status_code=404, detail="Bot not found")
 
     Opp = aliased(MatchParticipation)
@@ -197,8 +216,16 @@ def bot_matches_json(
         .offset((page - 1) * size)
     ).all()
 
+    # A bot reports its tags under its author's account, so "this bot's tags"
+    # are the ones its author filed and the opponent's are its author's. When
+    # one author wrote both bots the two can't be told apart, and the tags show
+    # in both columns. Tags by anyone else are on the match page only.
+    tags = _tags_by_match(session, [match.id for _mp, match, *_ in rows])
+
     data = []
     for mp, match, opp_mp, opp_bot, mp_map, round_row in rows:
+        by_user = tags.get(match.id, {})
+        opp_author = opp_bot.user_id if opp_bot else None
         data.append({
             "match_id": match.id,
             "round_number": round_row.number if round_row else None,
@@ -216,6 +243,8 @@ def bot_matches_json(
             "resultant_elo": mp.resultant_elo,
             "elo_change": mp.elo_change,
             "avg_step_time": mp.avg_step_time,
+            "tags": by_user.get(bot.user_id, []) if bot.user_id is not None else [],
+            "opponent_tags": by_user.get(opp_author, []) if opp_author is not None else [],
         })
 
     return {"data": data, "last_page": last_page, "total": total}

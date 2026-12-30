@@ -519,6 +519,17 @@ table.match-tags td.tagged-by { width: 1%; white-space: nowrap; }
   font-size: 0.85rem;
   overflow-wrap: anywhere;
 }
+/* In a grid cell the chips stay on one line; the cell's title lists them all. */
+.tag-cell .tag-list { flex-wrap: nowrap; overflow: hidden; height: 100%; align-items: center; }
+.tag-cell .tag {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
 .button {
   display: inline-block;
   padding: 0.45rem 0.9rem;
