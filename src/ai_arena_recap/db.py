@@ -7,11 +7,26 @@ from sqlmodel import Session, SQLModel, create_engine
 
 from ai_arena_recap.config import settings
 
-engine = create_engine(
-    settings.database_url,
-    echo=False,
-    connect_args={"check_same_thread": False, "timeout": 30},
-)
+
+def make_engine(url: str) -> Engine:
+    """The app's engine: SQLite with a connection pool that never makes a caller wait.
+
+    SQLAlchemy caps a pool at 15 connections by default and makes the next
+    caller wait 30s for one. Here that wait can deadlock the site: the sync and
+    the season middleware query on the event loop, and a request needs the event
+    loop to finish and give its connection back. So a full pool froze every
+    page, static files included, for half an hour on 2027-01-01. A SQLite
+    connection is only an open file, so open extras instead (``max_overflow=-1``);
+    they are closed when returned, and ``pool_size`` still keeps a few warm."""
+    return create_engine(
+        url,
+        echo=False,
+        connect_args={"check_same_thread": False, "timeout": 30},
+        max_overflow=-1,
+    )
+
+
+engine = make_engine(settings.database_url)
 
 
 @event.listens_for(Engine, "connect")

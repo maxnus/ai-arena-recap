@@ -213,6 +213,9 @@ Two rules follow from it:
 
 - The app reads from the local DB only — no live API calls in route handlers.
   All network I/O lives in `sync/`.
+- Don't hold a DB session while waiting on the network, and don't query from an
+  `async def` handler: run the lookup in the threadpool with its own
+  `open_session()`, as `match_replay` does. Breaking both froze the whole site.
 - Read the competition scope from `web.season`, never `settings.competition_id`
   (see **Seasons**).
 - New API/JSON endpoints go under `/api/` and return `{"data": [...]}`-shaped
