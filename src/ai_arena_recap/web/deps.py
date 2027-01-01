@@ -52,8 +52,14 @@ def static_url(name: str) -> str:
 templates.env.globals["static_url"] = static_url
 
 
+def open_session() -> Session:
+    """A session the caller closes itself, for a handler that must not keep one
+    for the whole request (``get_session`` holds it until the response is sent)."""
+    return Session(engine)
+
+
 def get_session() -> Iterator[Session]:
-    with Session(engine) as session:
+    with open_session() as session:
         yield session
 
 
